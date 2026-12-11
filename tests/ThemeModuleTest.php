@@ -371,17 +371,23 @@ final class ThemeModuleTest extends TestCase
         $cssResp = $httpKernel->handle($psr17->createServerRequest('GET', '/custom-assets/site.css'));
         self::assertSame(200, $cssResp->getStatusCode());
         self::assertSame('nosniff', $cssResp->getHeaderLine('X-Content-Type-Options'));
+        self::assertFalse($cssResp->hasHeader('Content-Security-Policy'));
         self::assertSame('/* project override */', (string) $cssResp->getBody());
 
         // Non-overridden theme_a asset served directly
         $svgResp = $httpKernel->handle($psr17->createServerRequest('GET', '/custom-assets/banner.svg'));
         self::assertSame(200, $svgResp->getStatusCode());
         self::assertSame('image/svg+xml', $svgResp->getHeaderLine('Content-Type'));
+        self::assertSame(
+            StaticAssetResponder::SVG_CONTENT_SECURITY_POLICY,
+            $svgResp->getHeaderLine('Content-Security-Policy'),
+        );
         self::assertSame('<svg id="a"/>', (string) $svgResp->getBody());
 
         // Extension asset served
         $jsResp = $httpKernel->handle($psr17->createServerRequest('GET', '/custom-assets/ext/widgets/widget.js'));
         self::assertSame(200, $jsResp->getStatusCode());
+        self::assertFalse($jsResp->hasHeader('Content-Security-Policy'));
         self::assertSame('/* widget */', (string) $jsResp->getBody());
 
         // Live theme switch to theme_b takes effect immediately on both HTML and assets
