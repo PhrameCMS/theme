@@ -13,6 +13,10 @@ interface HtmlResponderInterface
     /**
      * Renders a template into an HTML PSR-7 response with active theme presentation context.
      *
+     * When `$currentPath` is `null`, extension asset matching defaults to `'/'`, matching
+     * providers with `pathPrefixes: []` or `pathPrefixes: ['/']` while excluding more
+     * specific path-scoped prefixes (such as `['/contact']`).
+     *
      * @param array<string, mixed> $context
      *
      * @throws TemplateException
@@ -26,6 +30,9 @@ interface HtmlResponderInterface
 
     /**
      * Renders a 404 Not Found HTML PSR-7 response.
+     *
+     * When `$currentPath` is `null`, extension asset matching defaults to `'/'` (same as
+     * {@see self::html()}).
      *
      * @param array<string, mixed> $context
      *

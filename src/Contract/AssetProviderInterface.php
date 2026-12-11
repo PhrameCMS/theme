@@ -32,7 +32,9 @@ interface AssetProviderInterface
 
     /**
      * Optional URL path prefixes restricting where stylesheets/scripts are enqueued.
-     * Empty list applies to all paths.
+     * Empty list applies to all paths; `['/']` matches all `'/'`-prefixed paths, including
+     * {@see HtmlResponderInterface::html()} and {@see HtmlResponderInterface::notFound()}
+     * calls with `$currentPath = null` (which default to `'/'`).
      *
      * @return list<string>
      */
