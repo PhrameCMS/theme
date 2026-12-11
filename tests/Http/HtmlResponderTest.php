@@ -160,7 +160,7 @@ final class HtmlResponderTest extends TestCase
         self::assertSame(['/theme/assets/site.js'], $nfTheme['scripts']);
     }
 
-    public function testHtmlIncludesGlobalUnrestrictedAssetsWhenCurrentPathIsNull(): void
+    public function testHtmlIncludesUnrestrictedAndRootScopedAssetsWhenCurrentPathIsNull(): void
     {
         $globalProvider = new class implements AssetProviderInterface {
             public function namespace(): string
@@ -186,6 +186,33 @@ final class HtmlResponderTest extends TestCase
             public function pathPrefixes(): array
             {
                 return [];
+            }
+        };
+
+        $rootProvider = new class implements AssetProviderInterface {
+            public function namespace(): string
+            {
+                return 'forms';
+            }
+
+            public function assets(): array
+            {
+                return [];
+            }
+
+            public function stylesheets(): array
+            {
+                return ['/theme/assets/ext/forms/form.css'];
+            }
+
+            public function scripts(): array
+            {
+                return ['/theme/assets/ext/forms/form.js'];
+            }
+
+            public function pathPrefixes(): array
+            {
+                return ['/'];
             }
         };
 
@@ -233,15 +260,36 @@ final class HtmlResponderTest extends TestCase
             renderer: $renderer,
             responseFactory: $this->psr17,
             streamFactory: $this->psr17,
-            assetRegistry: new AssetRegistry([$globalProvider, $scopedProvider]),
+            assetRegistry: new AssetRegistry([$globalProvider, $rootProvider, $scopedProvider]),
         );
 
         $responder->html('home.html.twig');
 
         /** @var array<string, mixed> $themeContext */
         $themeContext = $capturedContext['theme'];
-        self::assertSame(['/theme/assets/ext/global_ui/base.css'], $themeContext['stylesheets']);
-        self::assertSame(['/theme/assets/ext/global_ui/base.js'], $themeContext['scripts']);
+        self::assertSame(
+            ['/theme/assets/ext/global_ui/base.css', '/theme/assets/ext/forms/form.css'],
+            $themeContext['stylesheets'],
+        );
+        self::assertSame(
+            ['/theme/assets/ext/global_ui/base.js', '/theme/assets/ext/forms/form.js'],
+            $themeContext['scripts'],
+        );
+
+        // notFound() with $currentPath = null also defaults to '/'
+        $notFound = $responder->notFound('404.html.twig');
+        self::assertSame(404, $notFound->getStatusCode());
+
+        /** @var array<string, mixed> $notFoundTheme */
+        $notFoundTheme = $capturedContext['theme'];
+        self::assertSame(
+            ['/theme/assets/ext/global_ui/base.css', '/theme/assets/ext/forms/form.css'],
+            $notFoundTheme['stylesheets'],
+        );
+        self::assertSame(
+            ['/theme/assets/ext/global_ui/base.js', '/theme/assets/ext/forms/form.js'],
+            $notFoundTheme['scripts'],
+        );
     }
 
     public function testHtmlFallsBackToPlainTemplateRendererWithoutTheme(): void
