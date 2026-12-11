@@ -16,14 +16,16 @@ use Psr\Http\Message\StreamFactoryInterface;
  * Stateless, hardened static asset responder shared across site and admin surfaces.
  *
  * Enforces strict filename allowlisting, MIME allowlisting for project overrides,
- * `realpath()` directory confinement and symlink-escape rejection, and
- * `X-Content-Type-Options: nosniff` on every response.
+ * `realpath()` directory confinement and symlink-escape rejection,
+ * `X-Content-Type-Options: nosniff` on every response, and a sandboxed
+ * `Content-Security-Policy` on `image/svg+xml` responses.
  */
 final readonly class StaticAssetResponder
 {
     public const string ASSET_KEY_PATTERN = '/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.[a-zA-Z0-9]+$/D';
     public const string ASSET_CACHE_CONTROL = 'public, max-age=3600';
     public const string NOT_FOUND_CACHE_CONTROL = 'no-store';
+    public const string SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
     /** @var array<string, string> */
     public const array ALLOWED_OVERRIDE_EXTENSIONS = [
@@ -228,12 +230,24 @@ final readonly class StaticAssetResponder
             return $this->notFound();
         }
 
-        return $this->responseFactory
+        $response = $this->responseFactory
             ->createResponse(200)
             ->withHeader('Content-Type', $contentType)
             ->withHeader('X-Content-Type-Options', 'nosniff')
-            ->withHeader('Cache-Control', self::ASSET_CACHE_CONTROL)
-            ->withBody($this->streamFactory->createStream($contents));
+            ->withHeader('Cache-Control', self::ASSET_CACHE_CONTROL);
+
+        if (self::isSvgContentType($contentType)) {
+            $response = $response->withHeader('Content-Security-Policy', self::SVG_CONTENT_SECURITY_POLICY);
+        }
+
+        return $response->withBody($this->streamFactory->createStream($contents));
+    }
+
+    private static function isSvgContentType(string $contentType): bool
+    {
+        $essence = explode(';', $contentType)[0];
+
+        return strtolower(trim($essence)) === 'image/svg+xml';
     }
 
     private function notFound(): ResponseInterface

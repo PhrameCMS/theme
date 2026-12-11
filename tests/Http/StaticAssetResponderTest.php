@@ -64,6 +64,7 @@ final class StaticAssetResponderTest extends TestCase
         self::assertSame('text/css; charset=utf-8', $response->getHeaderLine('Content-Type'));
         self::assertSame('nosniff', $response->getHeaderLine('X-Content-Type-Options'));
         self::assertSame(StaticAssetResponder::ASSET_CACHE_CONTROL, $response->getHeaderLine('Cache-Control'));
+        self::assertFalse($response->hasHeader('Content-Security-Policy'));
         self::assertSame('body { color: #111; }', (string) $response->getBody());
 
         // Fallback served when not in active theme
@@ -75,6 +76,14 @@ final class StaticAssetResponderTest extends TestCase
         self::assertSame(200, $logoResponse->getStatusCode());
         self::assertSame('image/svg+xml', $logoResponse->getHeaderLine('Content-Type'));
         self::assertSame('nosniff', $logoResponse->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame(
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            $logoResponse->getHeaderLine('Content-Security-Policy'),
+        );
+        self::assertSame(
+            StaticAssetResponder::SVG_CONTENT_SECURITY_POLICY,
+            $logoResponse->getHeaderLine('Content-Security-Policy'),
+        );
         self::assertSame('<svg></svg>', (string) $logoResponse->getBody());
     }
 
@@ -214,6 +223,99 @@ final class StaticAssetResponderTest extends TestCase
             404,
             $this->responder->serveExtensionAsset($this->makeRequest(['namespace' => 'widgets', 'file' => 'missing.js']), $registry)->getStatusCode(),
         );
+    }
+
+    public function testEmitsSandboxedCspForSvgAssetsAndOmitsForNonSvgAssets(): void
+    {
+        $expectedCsp = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+        self::assertSame($expectedCsp, StaticAssetResponder::SVG_CONTENT_SECURITY_POLICY);
+
+        $themeDir = $this->createTempDir();
+        $overrideDir = $this->createTempDir();
+        $extDir = $this->createTempDir();
+
+        file_put_contents($themeDir . '/icon.svg', '<svg id="theme"/>');
+        file_put_contents($themeDir . '/icon-param.svg', '<svg id="param"/>');
+        file_put_contents($themeDir . '/icon-upper.svg', '<svg id="upper"/>');
+        file_put_contents($themeDir . '/site.css', 'body {}');
+        file_put_contents($themeDir . '/app.js', 'console.log(1);');
+        file_put_contents($themeDir . '/photo.png', "\x89PNG");
+        file_put_contents($themeDir . '/custom.dat', 'data');
+        file_put_contents($overrideDir . '/override.svg', '<svg id="override"/>');
+        file_put_contents($overrideDir . '/override.png', "\x89PNG");
+        file_put_contents($extDir . '/badge.svg', '<svg id="ext"/>');
+        file_put_contents($extDir . '/badge-param.svg', '<svg id="ext-param"/>');
+        file_put_contents($extDir . '/widget.js', 'console.log(2);');
+
+        $theme = self::makeTheme([
+            'icon.svg' => ['path' => $themeDir . '/icon.svg', 'contentType' => 'image/svg+xml'],
+            'icon-param.svg' => ['path' => $themeDir . '/icon-param.svg', 'contentType' => 'image/svg+xml; charset=utf-8'],
+            'icon-upper.svg' => ['path' => $themeDir . '/icon-upper.svg', 'contentType' => 'Image/SVG+XML ; charset=utf-8'],
+            'site.css' => ['path' => $themeDir . '/site.css', 'contentType' => 'text/css; charset=utf-8'],
+            'app.js' => ['path' => $themeDir . '/app.js', 'contentType' => 'application/javascript; charset=utf-8'],
+            'photo.png' => ['path' => $themeDir . '/photo.png', 'contentType' => 'image/png'],
+            'custom.dat' => ['path' => $themeDir . '/custom.dat', 'contentType' => 'text/plain; fallback=image/svg+xml'],
+        ]);
+
+        $registry = new AssetRegistry([
+            self::makeProvider('widgets', [
+                'badge.svg' => ['path' => $extDir . '/badge.svg', 'contentType' => 'image/svg+xml'],
+                'badge-param.svg' => ['path' => $extDir . '/badge-param.svg', 'contentType' => 'IMAGE/SVG+XML; charset=utf-8'],
+                'widget.js' => ['path' => $extDir . '/widget.js', 'contentType' => 'application/javascript; charset=utf-8'],
+            ]),
+        ]);
+
+        // Theme SVG assets (exact, parameterized, mixed-case + whitespace before parameter)
+        foreach (['icon.svg', 'icon-param.svg', 'icon-upper.svg'] as $svgKey) {
+            $resp = $this->responder->serveThemeAsset($this->makeRequest(['file' => $svgKey]), $theme);
+            self::assertSame(200, $resp->getStatusCode(), $svgKey);
+            self::assertSame($expectedCsp, $resp->getHeaderLine('Content-Security-Policy'), $svgKey);
+        }
+
+        // Override SVG asset
+        $overrideSvgResp = $this->responder->serveThemeAsset(
+            $this->makeRequest(['file' => 'override.svg']),
+            $theme,
+            [],
+            $overrideDir,
+        );
+        self::assertSame(200, $overrideSvgResp->getStatusCode());
+        self::assertSame('image/svg+xml', $overrideSvgResp->getHeaderLine('Content-Type'));
+        self::assertSame($expectedCsp, $overrideSvgResp->getHeaderLine('Content-Security-Policy'));
+
+        // Extension SVG assets (exact and parameterized)
+        foreach (['badge.svg', 'badge-param.svg'] as $extSvgKey) {
+            $resp = $this->responder->serveExtensionAsset(
+                $this->makeRequest(['namespace' => 'widgets', 'file' => $extSvgKey]),
+                $registry,
+            );
+            self::assertSame(200, $resp->getStatusCode(), $extSvgKey);
+            self::assertSame($expectedCsp, $resp->getHeaderLine('Content-Security-Policy'), $extSvgKey);
+        }
+
+        // Non-SVG theme assets MUST NOT emit Content-Security-Policy
+        foreach (['site.css', 'app.js', 'photo.png', 'custom.dat'] as $nonSvgKey) {
+            $resp = $this->responder->serveThemeAsset($this->makeRequest(['file' => $nonSvgKey]), $theme);
+            self::assertSame(200, $resp->getStatusCode(), $nonSvgKey);
+            self::assertFalse($resp->hasHeader('Content-Security-Policy'), $nonSvgKey);
+        }
+
+        // Non-SVG override and extension assets MUST NOT emit Content-Security-Policy
+        $overridePngResp = $this->responder->serveThemeAsset(
+            $this->makeRequest(['file' => 'override.png']),
+            $theme,
+            [],
+            $overrideDir,
+        );
+        self::assertSame(200, $overridePngResp->getStatusCode());
+        self::assertFalse($overridePngResp->hasHeader('Content-Security-Policy'));
+
+        $extJsResp = $this->responder->serveExtensionAsset(
+            $this->makeRequest(['namespace' => 'widgets', 'file' => 'widget.js']),
+            $registry,
+        );
+        self::assertSame(200, $extJsResp->getStatusCode());
+        self::assertFalse($extJsResp->hasHeader('Content-Security-Policy'));
     }
 
     /**
