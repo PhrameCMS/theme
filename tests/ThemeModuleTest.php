@@ -13,6 +13,7 @@ use PhrameCms\Core\Contract\TaggedContainerInterface;
 use PhrameCms\Core\Exception\ContainerException;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\RouteCollection;
 use PhrameCms\Routing\RoutingModule;
 use PhrameCms\Theme\Asset\AssetRegistry;
 use PhrameCms\Theme\Config\SiteSettingsResolver;
@@ -86,6 +87,10 @@ final class ThemeModuleTest extends TestCase
         self::assertInstanceOf(SiteSettingsSchemaProvider::class, $schemaProviders[0]);
 
         // Headless site exposes ZERO /theme/assets/* routes
+        $routes = $container->get(RouteCollection::class);
+        self::assertInstanceOf(RouteCollection::class, $routes);
+        self::assertSame([], $routes->all());
+
         $httpKernel = $container->get(HttpKernel::class);
         self::assertInstanceOf(HttpKernel::class, $httpKernel);
         $psr17 = new Psr17Factory();

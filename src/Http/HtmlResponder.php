@@ -129,14 +129,16 @@ final readonly class HtmlResponder implements HtmlResponderInterface
         $stylesheets = $theme !== null ? $theme->stylesheets() : [];
         $scripts = $theme !== null ? $theme->scripts() : [];
 
-        if ($this->assetRegistry !== null && $currentPath !== null) {
-            foreach ($this->assetRegistry->stylesheetsForPath($currentPath) as $url) {
+        if ($this->assetRegistry !== null) {
+            $effectivePath = $currentPath ?? '';
+
+            foreach ($this->assetRegistry->stylesheetsForPath($effectivePath) as $url) {
                 if (!in_array($url, $stylesheets, true)) {
                     $stylesheets[] = $url;
                 }
             }
 
-            foreach ($this->assetRegistry->scriptsForPath($currentPath) as $url) {
+            foreach ($this->assetRegistry->scriptsForPath($effectivePath) as $url) {
                 if (!in_array($url, $scripts, true)) {
                     $scripts[] = $url;
                 }

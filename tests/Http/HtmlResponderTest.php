@@ -160,6 +160,90 @@ final class HtmlResponderTest extends TestCase
         self::assertSame(['/theme/assets/site.js'], $nfTheme['scripts']);
     }
 
+    public function testHtmlIncludesGlobalUnrestrictedAssetsWhenCurrentPathIsNull(): void
+    {
+        $globalProvider = new class implements AssetProviderInterface {
+            public function namespace(): string
+            {
+                return 'global_ui';
+            }
+
+            public function assets(): array
+            {
+                return [];
+            }
+
+            public function stylesheets(): array
+            {
+                return ['/theme/assets/ext/global_ui/base.css'];
+            }
+
+            public function scripts(): array
+            {
+                return ['/theme/assets/ext/global_ui/base.js'];
+            }
+
+            public function pathPrefixes(): array
+            {
+                return [];
+            }
+        };
+
+        $scopedProvider = new class implements AssetProviderInterface {
+            public function namespace(): string
+            {
+                return 'contact_ui';
+            }
+
+            public function assets(): array
+            {
+                return [];
+            }
+
+            public function stylesheets(): array
+            {
+                return ['/theme/assets/ext/contact_ui/contact.css'];
+            }
+
+            public function scripts(): array
+            {
+                return ['/theme/assets/ext/contact_ui/contact.js'];
+            }
+
+            public function pathPrefixes(): array
+            {
+                return ['/contact'];
+            }
+        };
+
+        $capturedContext = [];
+        $renderer = new class ($capturedContext) implements TemplateRendererInterface {
+            /** @param array<string, mixed> $capturedContext */
+            public function __construct(public array &$capturedContext) {}
+
+            public function render(string $template, array $context = []): string
+            {
+                $this->capturedContext = $context;
+
+                return '<ok/>';
+            }
+        };
+
+        $responder = new HtmlResponder(
+            renderer: $renderer,
+            responseFactory: $this->psr17,
+            streamFactory: $this->psr17,
+            assetRegistry: new AssetRegistry([$globalProvider, $scopedProvider]),
+        );
+
+        $responder->html('home.html.twig');
+
+        /** @var array<string, mixed> $themeContext */
+        $themeContext = $capturedContext['theme'];
+        self::assertSame(['/theme/assets/ext/global_ui/base.css'], $themeContext['stylesheets']);
+        self::assertSame(['/theme/assets/ext/global_ui/base.js'], $themeContext['scripts']);
+    }
+
     public function testHtmlFallsBackToPlainTemplateRendererWithoutTheme(): void
     {
         $capturedContext = [];
