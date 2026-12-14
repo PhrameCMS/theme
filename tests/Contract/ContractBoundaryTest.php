@@ -6,6 +6,9 @@ namespace PhrameCms\Theme\Tests\Contract;
 
 use PhrameCms\Core\Exception\CoreException;
 use PhrameCms\Theme\Asset\AssetRegistry;
+use PhrameCms\Theme\Bridge\CommonMarkRenderer;
+use PhrameCms\Theme\Bridge\MarkdownFilterProvider;
+use PhrameCms\Theme\Bridge\TwigTemplateRenderer;
 use PhrameCms\Theme\Config\SiteSettings;
 use PhrameCms\Theme\Config\SiteSettingsResolver;
 use PhrameCms\Theme\Config\SiteSettingsSchemaProvider;
@@ -65,6 +68,11 @@ final class ContractBoundaryTest extends TestCase
                 $contents,
                 sprintf('File "%s" outside Bridge/ must not reference any Twig\\* types.', $realPath),
             );
+            self::assertStringNotContainsString(
+                'League\\CommonMark\\',
+                $contents,
+                sprintf('File "%s" outside Bridge/ must not reference any League\\CommonMark\\* types.', $realPath),
+            );
             ++$checkedFiles;
         }
 
@@ -77,6 +85,9 @@ final class ContractBoundaryTest extends TestCase
             ThemeModule::class,
             ThemeRegistry::class,
             AssetRegistry::class,
+            CommonMarkRenderer::class,
+            MarkdownFilterProvider::class,
+            TwigTemplateRenderer::class,
             SiteSettings::class,
             SiteSettingsSchemaProvider::class,
             SiteSettingsResolver::class,
@@ -104,12 +115,14 @@ final class ContractBoundaryTest extends TestCase
                 $returnType = $method->getReturnType();
                 if ($returnType instanceof ReflectionNamedType) {
                     self::assertStringNotContainsString('Twig\\', $returnType->getName());
+                    self::assertStringNotContainsString('League\\CommonMark\\', $returnType->getName());
                 }
 
                 foreach ($method->getParameters() as $parameter) {
                     $paramType = $parameter->getType();
                     if ($paramType instanceof ReflectionNamedType) {
                         self::assertStringNotContainsString('Twig\\', $paramType->getName());
+                        self::assertStringNotContainsString('League\\CommonMark\\', $paramType->getName());
                     }
                 }
             }
