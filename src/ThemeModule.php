@@ -12,6 +12,8 @@ use PhrameCms\Core\Contract\TaggedContainerInterface;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\RoutingModule;
 use PhrameCms\Theme\Asset\AssetRegistry;
+use PhrameCms\Theme\Bridge\CommonMarkRenderer;
+use PhrameCms\Theme\Bridge\MarkdownFilterProvider;
 use PhrameCms\Theme\Bridge\TwigTemplateRenderer;
 use PhrameCms\Theme\Config\SiteSettingsResolver;
 use PhrameCms\Theme\Config\SiteSettingsSchemaProvider;
@@ -149,6 +151,19 @@ final readonly class ThemeModule implements ModuleInterface
 
                 return new AssetRegistry($providers);
             },
+        );
+
+        $builder->singleton(
+            CommonMarkRenderer::class,
+            static fn(): CommonMarkRenderer => new CommonMarkRenderer(),
+        );
+
+        $builder->singleton(
+            MarkdownFilterProvider::class,
+            static fn(ContainerInterface $container): MarkdownFilterProvider => new MarkdownFilterProvider(
+                renderer: self::resolveTyped($container, CommonMarkRenderer::class, CommonMarkRenderer::class),
+            ),
+            [TemplateFilterProviderInterface::SERVICE_TAG],
         );
 
         $builder->singleton(

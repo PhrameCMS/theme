@@ -558,6 +558,110 @@ final class ThemeModuleTest extends TestCase
         self::assertSame('nosniff', $missingResp->getHeaderLine('X-Content-Type-Options'));
     }
 
+    public function testBuiltInMarkdownFilterWorksOutOfTheBoxWhilePreservingGlobalAutoescape(): void
+    {
+        $themeTemplates = $this->createTempDir();
+        file_put_contents(
+            $themeTemplates . '/article.html.twig',
+            '<div class="rendered">{{ content|markdown }}</div><div class="raw">{{ content }}</div><div class="empty">{{ missing|markdown }}</div>',
+        );
+
+        $siteThemeModule = new readonly class ($themeTemplates) implements ModuleInterface {
+            public function __construct(private string $themeTemplates) {}
+
+            public function name(): string
+            {
+                return 'test.markdown_theme';
+            }
+
+            public function dependencies(): array
+            {
+                return [ThemeModule::NAME];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void
+            {
+                $tDir = $this->themeTemplates;
+
+                $builder->singleton('test.md_theme', static fn(): SiteThemeInterface => new readonly class ($tDir) implements SiteThemeInterface {
+                    public function __construct(private string $tDir) {}
+
+                    public function id(): string
+                    {
+                        return 'md_theme';
+                    }
+
+                    public function label(): string
+                    {
+                        return 'Markdown Theme';
+                    }
+
+                    public function templatePaths(): array
+                    {
+                        return [$this->tDir];
+                    }
+
+                    public function assets(): array
+                    {
+                        return [];
+                    }
+
+                    public function stylesheets(): array
+                    {
+                        return [];
+                    }
+
+                    public function scripts(): array
+                    {
+                        return [];
+                    }
+
+                    public function variables(): array
+                    {
+                        return [];
+                    }
+                }, [SiteThemeInterface::SERVICE_TAG]);
+            }
+
+            public function boot(ContainerInterface $container): void {}
+        };
+
+        $kernel = new Kernel([
+            new RoutingModule(),
+            new ThemeModule(),
+            $siteThemeModule,
+        ]);
+        $kernel->boot();
+
+        $responder = $kernel->container()->get(HtmlResponderInterface::class);
+        self::assertInstanceOf(HtmlResponderInterface::class, $responder);
+
+        $response = $responder->html('article.html.twig', [
+            'content' => "**Hello** <script>alert(1)</script> [bad](javascript:alert(1)) [good](https://example.com)",
+            'missing' => null,
+        ]);
+
+        self::assertSame(200, $response->getStatusCode());
+        $html = (string) $response->getBody();
+
+        // Markdown filter outputs safe HTML, stripping raw <script> tags and neutralizing javascript: links
+        self::assertStringContainsString(
+            "<div class=\"rendered\"><p><strong>Hello</strong> alert(1) bad <a href=\"https://example.com\">good</a></p>\n</div>",
+            $html,
+        );
+        self::assertStringNotContainsString('<script>', $html);
+        self::assertStringNotContainsString('href="javascript:', $html);
+
+        // Plain {{ content }} remains strictly HTML auto-escaped
+        self::assertStringContainsString(
+            '<div class="raw">**Hello** &lt;script&gt;alert(1)&lt;/script&gt; [bad](javascript:alert(1)) [good](https://example.com)</div>',
+            $html,
+        );
+
+        // Null input coerces to empty string cleanly
+        self::assertStringContainsString('<div class="empty"></div>', $html);
+    }
+
     public function testThemeRouteProviderRejectsInvalidPrefix(): void
     {
         $psr17 = new Psr17Factory();

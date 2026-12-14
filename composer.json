@@ -5,6 +5,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.5",
+        "league/commonmark": "^2.10",
         "phramecms/core": "^0.3",
         "phramecms/routing": "^0.3",
         "psr/container": "^2.0",
