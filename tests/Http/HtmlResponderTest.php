@@ -6,6 +6,7 @@ namespace PhrameCms\Theme\Tests\Http;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PhrameCms\Theme\Asset\AssetRegistry;
+use PhrameCms\Theme\Bridge\TwigTemplateRenderer;
 use PhrameCms\Theme\Config\SiteSettingsResolver;
 use PhrameCms\Theme\Contract\AssetProviderInterface;
 use PhrameCms\Theme\Contract\SiteThemeInterface;
@@ -140,6 +141,7 @@ final class HtmlResponderTest extends TestCase
         /** @var array<string, mixed> $context */
         $context = $captured['context'];
         self::assertSame('Contact', $context['title']);
+        self::assertSame('/contact', $context['current_path']);
         self::assertSame([
             'id' => 'canine',
             'label' => 'Canine Compass',
@@ -149,11 +151,12 @@ final class HtmlResponderTest extends TestCase
             'variables' => ['accent' => 'amber'],
         ], $context['theme']);
 
-        // Non-matching path omits form assets
+        // Non-matching path omits form assets and propagates current_path
         $notFound = $responder->notFound('404.html.twig', currentPath: '/missing');
         self::assertSame(404, $notFound->getStatusCode());
         /** @var array<string, mixed> $nfContext */
         $nfContext = $captured['context'];
+        self::assertSame('/missing', $nfContext['current_path']);
         /** @var array<string, mixed> $nfTheme */
         $nfTheme = $nfContext['theme'];
         self::assertSame(['/theme/assets/site.css'], $nfTheme['stylesheets']);
@@ -264,6 +267,7 @@ final class HtmlResponderTest extends TestCase
         );
 
         $responder->html('home.html.twig');
+        self::assertSame('/', $capturedContext['current_path']);
 
         /** @var array<string, mixed> $themeContext */
         $themeContext = $capturedContext['theme'];
@@ -279,6 +283,7 @@ final class HtmlResponderTest extends TestCase
         // notFound() with $currentPath = null also defaults to '/'
         $notFound = $responder->notFound('404.html.twig');
         self::assertSame(404, $notFound->getStatusCode());
+        self::assertSame('/', $capturedContext['current_path']);
 
         /** @var array<string, mixed> $notFoundTheme */
         $notFoundTheme = $capturedContext['theme'];
@@ -375,6 +380,50 @@ final class HtmlResponderTest extends TestCase
             } catch (ThemeException $exception) {
                 self::assertStringContainsString('Unsafe redirect location', $exception->getMessage());
             }
+        }
+    }
+
+    public function testHtmlAutoInjectsCurrentPathAndAllowsCallerContextOverride(): void
+    {
+        $templateDir = sys_get_temp_dir() . '/phrame-theme-html-' . bin2hex(random_bytes(6));
+        mkdir($templateDir, 0o777, true);
+
+        try {
+            file_put_contents($templateDir . '/page.html.twig', 'path={{ current_path }}');
+
+            $renderer = new TwigTemplateRenderer(baseTemplatesDir: $templateDir);
+            $responder = new HtmlResponder($renderer, $this->psr17, $this->psr17);
+
+            // Default current_path is '/' under strict_variables: true
+            $defaultResp = $responder->html('page.html.twig');
+            self::assertSame(200, $defaultResp->getStatusCode());
+            self::assertSame('path=/', (string) $defaultResp->getBody());
+
+            // Explicit $currentPath is exposed in Twig
+            $explicitResp = $responder->html('page.html.twig', [], 200, '/species');
+            self::assertSame(200, $explicitResp->getStatusCode());
+            self::assertSame('path=/species', (string) $explicitResp->getBody());
+
+            // Explicit $context['current_path'] wins over auto-injected value
+            $overrideResp = $responder->html('page.html.twig', ['current_path' => '/override'], 200, '/species');
+            self::assertSame(200, $overrideResp->getStatusCode());
+            self::assertSame('path=/override', (string) $overrideResp->getBody());
+
+            // notFound() propagates default, explicit, and overridden current_path
+            $notFoundDefault = $responder->notFound('page.html.twig');
+            self::assertSame(404, $notFoundDefault->getStatusCode());
+            self::assertSame('path=/', (string) $notFoundDefault->getBody());
+
+            $notFoundExplicit = $responder->notFound('page.html.twig', [], '/missing-species');
+            self::assertSame(404, $notFoundExplicit->getStatusCode());
+            self::assertSame('path=/missing-species', (string) $notFoundExplicit->getBody());
+
+            $notFoundOverride = $responder->notFound('page.html.twig', ['current_path' => '/custom-404'], '/missing-species');
+            self::assertSame(404, $notFoundOverride->getStatusCode());
+            self::assertSame('path=/custom-404', (string) $notFoundOverride->getBody());
+        } finally {
+            @unlink($templateDir . '/page.html.twig');
+            @rmdir($templateDir);
         }
     }
 

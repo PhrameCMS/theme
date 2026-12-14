@@ -43,8 +43,15 @@ final readonly class HtmlResponder implements HtmlResponderInterface
         int $status = 200,
         ?string $currentPath = null,
     ): ResponseInterface {
-        [$themeContext, $activeThemePaths] = $this->resolveThemePresentation($currentPath);
-        $mergedContext = array_merge(['theme' => $themeContext], $context);
+        $effectivePath = $currentPath ?? '/';
+        [$themeContext, $activeThemePaths] = $this->resolveThemePresentation($effectivePath);
+        $mergedContext = array_merge(
+            [
+                'theme' => $themeContext,
+                'current_path' => $effectivePath,
+            ],
+            $context,
+        );
 
         $body = $activeThemePaths !== null && $this->renderer instanceof ThemeAwareTemplateRendererInterface
             ? $this->renderer->renderWithThemePaths($template, $mergedContext, $activeThemePaths)
@@ -111,7 +118,7 @@ final readonly class HtmlResponder implements HtmlResponderInterface
      *     1: list<string>|null,
      * }
      */
-    private function resolveThemePresentation(?string $currentPath): array
+    private function resolveThemePresentation(string $effectivePath): array
     {
         $theme = null;
         $siteName = $this->defaultSiteName;
@@ -130,8 +137,6 @@ final readonly class HtmlResponder implements HtmlResponderInterface
         $scripts = $theme !== null ? $theme->scripts() : [];
 
         if ($this->assetRegistry !== null) {
-            $effectivePath = $currentPath ?? '/';
-
             foreach ($this->assetRegistry->stylesheetsForPath($effectivePath) as $url) {
                 if (!in_array($url, $stylesheets, true)) {
                     $stylesheets[] = $url;

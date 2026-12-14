@@ -318,6 +318,82 @@ final class StaticAssetResponderTest extends TestCase
         self::assertFalse($extJsResp->hasHeader('Content-Security-Policy'));
     }
 
+    public function testCacheControlRespectsDebugFlagWhilePreservingSecurityHeaders(): void
+    {
+        $themeDir = $this->createTempDir();
+        $overrideDir = $this->createTempDir();
+        $extDir = $this->createTempDir();
+
+        file_put_contents($themeDir . '/site.css', 'body { color: #222; }');
+        file_put_contents($themeDir . '/logo.svg', '<svg id="logo"/>');
+        file_put_contents($overrideDir . '/override.css', 'body { color: #333; }');
+        file_put_contents($extDir . '/widget.js', 'console.log("debug");');
+        file_put_contents($extDir . '/badge.svg', '<svg id="badge"/>');
+
+        $theme = self::makeTheme([
+            'site.css' => ['path' => $themeDir . '/site.css', 'contentType' => 'text/css; charset=utf-8'],
+            'logo.svg' => ['path' => $themeDir . '/logo.svg', 'contentType' => 'image/svg+xml'],
+        ]);
+        $registry = new AssetRegistry([
+            self::makeProvider('widgets', [
+                'widget.js' => ['path' => $extDir . '/widget.js', 'contentType' => 'application/javascript; charset=utf-8'],
+                'badge.svg' => ['path' => $extDir . '/badge.svg', 'contentType' => 'image/svg+xml'],
+            ]),
+        ]);
+
+        $debugResponder = new StaticAssetResponder($this->psr17, $this->psr17, debug: true);
+        $prodResponder = new StaticAssetResponder($this->psr17, $this->psr17, debug: false);
+
+        // Theme CSS: debug => no-cache, prod => public, max-age=3600
+        $debugCss = $debugResponder->serveThemeAsset($this->makeRequest(['file' => 'site.css']), $theme);
+        self::assertSame(200, $debugCss->getStatusCode());
+        self::assertSame('no-cache', $debugCss->getHeaderLine('Cache-Control'));
+        self::assertSame(StaticAssetResponder::DEBUG_ASSET_CACHE_CONTROL, $debugCss->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $debugCss->getHeaderLine('X-Content-Type-Options'));
+        self::assertFalse($debugCss->hasHeader('Content-Security-Policy'));
+
+        $prodCss = $prodResponder->serveThemeAsset($this->makeRequest(['file' => 'site.css']), $theme);
+        self::assertSame(200, $prodCss->getStatusCode());
+        self::assertSame('public, max-age=3600', $prodCss->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $prodCss->getHeaderLine('X-Content-Type-Options'));
+
+        // Project override asset: debug => no-cache
+        $debugOverride = $debugResponder->serveThemeAsset($this->makeRequest(['file' => 'override.css']), $theme, [], $overrideDir);
+        self::assertSame(200, $debugOverride->getStatusCode());
+        self::assertSame('no-cache', $debugOverride->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $debugOverride->getHeaderLine('X-Content-Type-Options'));
+
+        // Theme SVG: debug => no-cache while preserving nosniff and SVG sandboxed CSP
+        $debugSvg = $debugResponder->serveThemeAsset($this->makeRequest(['file' => 'logo.svg']), $theme);
+        self::assertSame(200, $debugSvg->getStatusCode());
+        self::assertSame('no-cache', $debugSvg->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $debugSvg->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame(StaticAssetResponder::SVG_CONTENT_SECURITY_POLICY, $debugSvg->getHeaderLine('Content-Security-Policy'));
+
+        // Extension JS & SVG: debug => no-cache, prod => public, max-age=3600, security headers intact
+        $debugExtJs = $debugResponder->serveExtensionAsset($this->makeRequest(['namespace' => 'widgets', 'file' => 'widget.js']), $registry);
+        self::assertSame(200, $debugExtJs->getStatusCode());
+        self::assertSame('no-cache', $debugExtJs->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $debugExtJs->getHeaderLine('X-Content-Type-Options'));
+
+        $debugExtSvg = $debugResponder->serveExtensionAsset($this->makeRequest(['namespace' => 'widgets', 'file' => 'badge.svg']), $registry);
+        self::assertSame(200, $debugExtSvg->getStatusCode());
+        self::assertSame('no-cache', $debugExtSvg->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $debugExtSvg->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame(StaticAssetResponder::SVG_CONTENT_SECURITY_POLICY, $debugExtSvg->getHeaderLine('Content-Security-Policy'));
+
+        $prodExtJs = $prodResponder->serveExtensionAsset($this->makeRequest(['namespace' => 'widgets', 'file' => 'widget.js']), $registry);
+        self::assertSame(200, $prodExtJs->getStatusCode());
+        self::assertSame('public, max-age=3600', $prodExtJs->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $prodExtJs->getHeaderLine('X-Content-Type-Options'));
+
+        // 404 responses keep no-store even when debug is true
+        $debugNotFound = $debugResponder->serveThemeAsset($this->makeRequest(['file' => 'missing.css']), $theme);
+        self::assertSame(404, $debugNotFound->getStatusCode());
+        self::assertSame('no-store', $debugNotFound->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $debugNotFound->getHeaderLine('X-Content-Type-Options'));
+    }
+
     /**
      * @param array<string, string> $params
      */

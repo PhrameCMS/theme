@@ -213,6 +213,7 @@ final readonly class ThemeModule implements ModuleInterface
             static fn(ContainerInterface $container): StaticAssetResponder => new StaticAssetResponder(
                 responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class, ResponseFactoryInterface::class),
                 streamFactory: self::resolveTyped($container, StreamFactoryInterface::class, StreamFactoryInterface::class),
+                debug: $debug,
             ),
         );
 
