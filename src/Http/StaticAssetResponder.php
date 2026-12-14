@@ -24,6 +24,7 @@ final readonly class StaticAssetResponder
 {
     public const string ASSET_KEY_PATTERN = '/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.[a-zA-Z0-9]+$/D';
     public const string ASSET_CACHE_CONTROL = 'public, max-age=3600';
+    public const string DEBUG_ASSET_CACHE_CONTROL = 'no-cache';
     public const string NOT_FOUND_CACHE_CONTROL = 'no-store';
     public const string SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
@@ -44,6 +45,7 @@ final readonly class StaticAssetResponder
     public function __construct(
         private ResponseFactoryInterface $responseFactory,
         private StreamFactoryInterface $streamFactory,
+        private bool $debug = false,
     ) {}
 
     /**
@@ -230,11 +232,13 @@ final readonly class StaticAssetResponder
             return $this->notFound();
         }
 
+        $cacheControl = $this->debug ? self::DEBUG_ASSET_CACHE_CONTROL : self::ASSET_CACHE_CONTROL;
+
         $response = $this->responseFactory
             ->createResponse(200)
             ->withHeader('Content-Type', $contentType)
             ->withHeader('X-Content-Type-Options', 'nosniff')
-            ->withHeader('Cache-Control', self::ASSET_CACHE_CONTROL);
+            ->withHeader('Cache-Control', $cacheControl);
 
         if (self::isSvgContentType($contentType)) {
             $response = $response->withHeader('Content-Security-Policy', self::SVG_CONTENT_SECURITY_POLICY);

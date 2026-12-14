@@ -367,10 +367,11 @@ final class ThemeModuleTest extends TestCase
         $boxResp = $responder->html('@widgets/box.html.twig', ['title' => 'News']);
         self::assertSame('BOX:News', (string) $boxResp->getBody());
 
-        // Project asset override beats theme_a site.css
+        // Project asset override beats theme_a site.css (default debug: false => public, max-age=3600)
         $cssResp = $httpKernel->handle($psr17->createServerRequest('GET', '/custom-assets/site.css'));
         self::assertSame(200, $cssResp->getStatusCode());
         self::assertSame('nosniff', $cssResp->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame(StaticAssetResponder::ASSET_CACHE_CONTROL, $cssResp->getHeaderLine('Cache-Control'));
         self::assertFalse($cssResp->hasHeader('Content-Security-Policy'));
         self::assertSame('/* project override */', (string) $cssResp->getBody());
 
@@ -378,6 +379,7 @@ final class ThemeModuleTest extends TestCase
         $svgResp = $httpKernel->handle($psr17->createServerRequest('GET', '/custom-assets/banner.svg'));
         self::assertSame(200, $svgResp->getStatusCode());
         self::assertSame('image/svg+xml', $svgResp->getHeaderLine('Content-Type'));
+        self::assertSame(StaticAssetResponder::ASSET_CACHE_CONTROL, $svgResp->getHeaderLine('Cache-Control'));
         self::assertSame(
             StaticAssetResponder::SVG_CONTENT_SECURITY_POLICY,
             $svgResp->getHeaderLine('Content-Security-Policy'),
@@ -387,6 +389,7 @@ final class ThemeModuleTest extends TestCase
         // Extension asset served
         $jsResp = $httpKernel->handle($psr17->createServerRequest('GET', '/custom-assets/ext/widgets/widget.js'));
         self::assertSame(200, $jsResp->getStatusCode());
+        self::assertSame(StaticAssetResponder::ASSET_CACHE_CONTROL, $jsResp->getHeaderLine('Cache-Control'));
         self::assertFalse($jsResp->hasHeader('Content-Security-Policy'));
         self::assertSame('/* widget */', (string) $jsResp->getBody());
 
@@ -398,6 +401,161 @@ final class ThemeModuleTest extends TestCase
         // banner.svg no longer exists on theme_b -> 404
         $svgAfterSwitch = $httpKernel->handle($psr17->createServerRequest('GET', '/custom-assets/banner.svg'));
         self::assertSame(404, $svgAfterSwitch->getStatusCode());
+    }
+
+    public function testThemeModuleWiresDebugFlagToStaticAssetResponderAndCurrentPathToTemplates(): void
+    {
+        $themeTemplates = $this->createTempDir();
+        $themeAssets = $this->createTempDir();
+        $extAssets = $this->createTempDir();
+
+        file_put_contents($themeTemplates . '/page.html.twig', 'current={{ current_path }}');
+        file_put_contents($themeAssets . '/site.css', '/* css */');
+        file_put_contents($themeAssets . '/logo.svg', '<svg/>');
+        file_put_contents($extAssets . '/widget.js', '/* js */');
+
+        $fixtureModule = new readonly class ($themeTemplates, $themeAssets, $extAssets) implements ModuleInterface {
+            public function __construct(
+                private string $themeTemplates,
+                private string $themeAssets,
+                private string $extAssets,
+            ) {}
+
+            public function name(): string
+            {
+                return 'test.debug_assets';
+            }
+
+            public function dependencies(): array
+            {
+                return [ThemeModule::NAME];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void
+            {
+                $tDir = $this->themeTemplates;
+                $aDir = $this->themeAssets;
+                $eDir = $this->extAssets;
+
+                $builder->singleton('test.debug_theme', static fn(): SiteThemeInterface => new readonly class ($tDir, $aDir) implements SiteThemeInterface {
+                    public function __construct(private string $tDir, private string $aDir) {}
+
+                    public function id(): string
+                    {
+                        return 'debug_theme';
+                    }
+
+                    public function label(): string
+                    {
+                        return 'Debug Theme';
+                    }
+
+                    public function templatePaths(): array
+                    {
+                        return [$this->tDir];
+                    }
+
+                    public function assets(): array
+                    {
+                        return [
+                            'site.css' => ['path' => $this->aDir . '/site.css', 'contentType' => 'text/css; charset=utf-8'],
+                            'logo.svg' => ['path' => $this->aDir . '/logo.svg', 'contentType' => 'image/svg+xml'],
+                        ];
+                    }
+
+                    public function stylesheets(): array
+                    {
+                        return ['/theme/assets/site.css'];
+                    }
+
+                    public function scripts(): array
+                    {
+                        return [];
+                    }
+
+                    public function variables(): array
+                    {
+                        return [];
+                    }
+                }, [SiteThemeInterface::SERVICE_TAG]);
+
+                $builder->singleton('test.debug_ext', static fn(): SiteAssetProviderInterface => new readonly class ($eDir) implements SiteAssetProviderInterface {
+                    public function __construct(private string $eDir) {}
+
+                    public function namespace(): string
+                    {
+                        return 'widgets';
+                    }
+
+                    public function assets(): array
+                    {
+                        return [
+                            'widget.js' => ['path' => $this->eDir . '/widget.js', 'contentType' => 'application/javascript; charset=utf-8'],
+                        ];
+                    }
+
+                    public function stylesheets(): array
+                    {
+                        return [];
+                    }
+
+                    public function scripts(): array
+                    {
+                        return [];
+                    }
+
+                    public function pathPrefixes(): array
+                    {
+                        return [];
+                    }
+                }, [SiteAssetProviderInterface::SERVICE_TAG]);
+            }
+
+            public function boot(ContainerInterface $container): void {}
+        };
+
+        $kernel = new Kernel([
+            new RoutingModule(),
+            new ThemeModule(debug: true),
+            $fixtureModule,
+        ]);
+        $kernel->boot();
+
+        $container = $kernel->container();
+        $httpKernel = $container->get(HttpKernel::class);
+        self::assertInstanceOf(HttpKernel::class, $httpKernel);
+        $htmlResponder = $container->get(HtmlResponderInterface::class);
+        self::assertInstanceOf(HtmlResponderInterface::class, $htmlResponder);
+        $psr17 = new Psr17Factory();
+
+        // current_path works end-to-end through ThemeModule
+        $htmlResp = $htmlResponder->html('page.html.twig', currentPath: '/species');
+        self::assertSame(200, $htmlResp->getStatusCode());
+        self::assertSame('current=/species', (string) $htmlResp->getBody());
+
+        // Theme CSS & SVG assets use Cache-Control: no-cache while preserving security headers
+        $cssResp = $httpKernel->handle($psr17->createServerRequest('GET', '/theme/assets/site.css'));
+        self::assertSame(200, $cssResp->getStatusCode());
+        self::assertSame('no-cache', $cssResp->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $cssResp->getHeaderLine('X-Content-Type-Options'));
+
+        $svgResp = $httpKernel->handle($psr17->createServerRequest('GET', '/theme/assets/logo.svg'));
+        self::assertSame(200, $svgResp->getStatusCode());
+        self::assertSame('no-cache', $svgResp->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $svgResp->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame(StaticAssetResponder::SVG_CONTENT_SECURITY_POLICY, $svgResp->getHeaderLine('Content-Security-Policy'));
+
+        // Extension asset uses Cache-Control: no-cache while preserving nosniff
+        $jsResp = $httpKernel->handle($psr17->createServerRequest('GET', '/theme/assets/ext/widgets/widget.js'));
+        self::assertSame(200, $jsResp->getStatusCode());
+        self::assertSame('no-cache', $jsResp->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $jsResp->getHeaderLine('X-Content-Type-Options'));
+
+        // 404 still returns no-store
+        $missingResp = $httpKernel->handle($psr17->createServerRequest('GET', '/theme/assets/missing.css'));
+        self::assertSame(404, $missingResp->getStatusCode());
+        self::assertSame('no-store', $missingResp->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $missingResp->getHeaderLine('X-Content-Type-Options'));
     }
 
     public function testThemeRouteProviderRejectsInvalidPrefix(): void
